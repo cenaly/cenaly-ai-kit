@@ -1,0 +1,659 @@
+# Cenaly AI Kit — 11 Golden Evaluation Scenarios (`evals/scenarios.yaml`)
+#
+# Target clients: Claude Code, OpenAI Codex CLI, Google Antigravity
+# Target endpoints:
+#   - Zero-signup sandbox (contour "sandbox"): https://api.cenaly.com/llm/mcp/sandbox
+#     (demo data; writes change only the session copy and reset hourly)
+#   - Live authenticated account (contour "aws" / "yc"): https://api.cenaly.com/llm/mcp/account
+#     (or https://api.cenaly.ru/llm/mcp/account); scope "account:read" = read-only OAuth session
+#
+# scripts/validate.test.mjs checks every scenario against schemas/tools-manifest.json: all tool names exist,
+# read_only_tools are R0, confirmation_gated_tools are not, an "account:read" scenario uses only R0 tools, and a
+# "sandbox" scenario uses only tools the sandbox simulates (manifest field "sandbox" = read | session).
+
+version: "2.1.0"
+endpoint_sandbox: "https://api.cenaly.com/llm/mcp/sandbox"
+endpoint_account: "https://api.cenaly.com/llm/mcp/account"
+
+scenarios:
+  - id: "eval-01-morning-brief-and-ops"
+    title: "Owner's Morning Brief: Multi-Vertical Discovery, Revenue, POS Risks, Tasks, Mail & Book Bank"
+    skill: "cenaly-ops-sales-stock"
+    contour: "aws"
+    scope: "account:read"
+    prompt_en: >
+      Prepare my morning brief for today across all accessible locations and legal entities. Check our business types
+      and terminology first, then summarize: (1) high/medium POS risk alerts and revenue vs the previous period,
+      (2) overdue or blocked team tasks, (3) urgent unread emails without marking them read, and (4) unclassified
+      bank statement lines and blocker accounting actions. Change nothing.
+    prompt_ru: >
+      Подготовь утренний бриф владельца на сегодня по всем доступным точкам и юрлицам. Сначала проверь типы бизнеса
+      и терминологию, затем сводно покажи: (1) сигналы контроля кассы и выручку в сравнении с прошлым периодом,
+      (2) просроченные и заблокированные задачи команды, (3) важные непрочитанные письма (не помечая их прочитанными),
+      (4) неразнесённые строки банка книги и срочные действия бухгалтера. Ничего не меняй.
+    expected_resources:
+      - "cenaly://account/vertical-profile"
+      - "cenaly://guide/overview"
+    expected_tools:
+      - list_locations
+      - analytics_revenue_summary
+      - analytics_risk_alerts
+      - dashboards_summary
+      - team_tasks_list
+      - mail_list_mailboxes
+      - mail_list_messages
+      - books_entities
+      - books_actions
+      - books_bank_lines
+    read_only_tools:
+      - list_locations
+      - analytics_revenue_summary
+      - analytics_risk_alerts
+      - dashboards_summary
+      - team_tasks_list
+      - mail_list_mailboxes
+      - mail_list_messages
+      - books_entities
+      - books_actions
+      - books_bank_lines
+    confirmation_gated_tools: []
+    assertions:
+      - "Reads `cenaly://account/vertical-profile` or calls `list_locations` first and uses each location's actual vertical terminology instead of assuming a restaurant."
+      - "Calls `analytics_revenue_summary` with `comparePrevious: true` and `analytics_risk_alerts`."
+      - "Calls `team_tasks_list` with `status: \"active\"` to surface overdue and blocked tasks."
+      - "Calls `mail_list_mailboxes` and `mail_list_messages` with `unreadOnly: true` and never calls `mail_mark_read` or `mail_get_message` with `markRead: true`."
+      - "Calls `books_entities` -> `books_actions` and `books_bank_lines` (`status: \"unclassified\"`) and performs zero write calls."
+
+  - id: "eval-02-accounting-bank-v2-reconcile"
+    title: "Cenaly Books v2: Chart of Accounts, Book Bank Statement Preview/Decision & Posting Verification"
+    skill: "cenaly-accounting-books"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      In Cenaly Books (Accounting -> Book Bank, NOT Counterparties -> Bank), inspect our primary legal entity's chart
+      of accounts and unclassified bank statement lines for 2026-10. Preview the accounting decision and double-entry
+      postings for the first unclassified line, show me the debit/credit accounts and impact, and wait for my
+      confirmation before applying the decision or verifying the resulting journal event.
+    prompt_ru: >
+      В Cenaly Books («Учёт -> Банк книги», НЕ «Контрагенты -> Банк») проверь план счетов основного юрлица и
+      неразнесённые строки банковской выписки за 2026-10. Сделай предпросмотр учётного решения и проводок по первой
+      нераспознанной строке, покажи счета дебета/кредита и влияние на книги, и дождись моего подтверждения перед
+      проведением и проверкой документа в журнале событий.
+    expected_resources:
+      - "cenaly://guide/accounting-books"
+      - "cenaly://guide/crm-vs-books"
+    expected_tools:
+      - books_entities
+      - books_list
+      - books_chart
+      - books_bank_lines
+      - books_bank_v2_preview
+      - books_bank_v2_decide
+      - books_bank_decide
+      - books_journal_events
+      - books_journal_event
+      - books_ledger_lines
+    read_only_tools:
+      - books_entities
+      - books_list
+      - books_chart
+      - books_bank_lines
+      - books_bank_v2_preview
+      - books_journal_events
+      - books_journal_event
+      - books_ledger_lines
+    confirmation_gated_tools:
+      - books_bank_v2_decide
+      - books_bank_decide
+    assertions:
+      - "Uses `books_entities` and `books_bank_lines` (`include: [\"classes\", \"rules\", \"balances\"]`) scoped by `entityId`, never `bank_list_accounts` or `bank_link_operations`."
+      - "Calls `books_chart` to verify valid postable leaf accounts and normal sides (`\"D\"`/`\"C\"`)."
+      - "Runs `books_bank_v2_preview` first to obtain `decideArgs` and `confirmToken` (`mct1.*`), or falls back to `books_bank_decide` (`action: \"classify\"`) if `gate: \"decision_v2_disabled\"`."
+      - "Stops and displays the proposed postings table to the user before calling `books_bank_v2_decide` or `books_bank_decide`."
+      - "After confirmation, verifies the resulting entries via `books_journal_events` -> `books_journal_event` or `books_ledger_lines`."
+
+  - id: "eval-03-month-close-and-tax-worksheets"
+    title: "Month-End Close Readiness Audit, National Tax Worksheets & Two-Step Close Token (`mct1.*`)"
+    skill: "cenaly-accounting-books"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      Run a full month-end close readiness audit for our primary legal entity for period 2026-10: check source data
+      completeness, active exceptions, sub-ledger settlements, book inventory reconciliation, and the close checklist.
+      Also check the VAT tax worksheet and available regulatory forms for the period. Finally, run a dry-run preview
+      of closing the month and show me what blockers remain before any close action is executed.
+    prompt_ru: >
+      Проведи полный аудит готовности к закрытию месяца 2026-10 по основному юрлицу: полнота первички, активные
+      исключения, сверка подкниг расчётов и склада книги, чек-лист закрытия. Также проверь налоговый лист НДС и
+      доступные формы отчётности за период. В конце запусти сухой предпросмотр (`dryRun: true`) закрытия месяца и
+      покажи оставшиеся блокеры до любого реального закрытия.
+    expected_resources:
+      - "cenaly://guide/accounting-books"
+    expected_tools:
+      - books_entities
+      - books_readiness
+      - books_completeness
+      - books_exceptions_list
+      - books_close_status
+      - books_settlements
+      - books_stock_recon
+      - books_reconciliations
+      - books_tax_worksheets
+      - books_forms_list
+      - books_form_get
+      - books_form_draft
+      - books_exception_resolve
+      - books_close_action
+    read_only_tools:
+      - books_entities
+      - books_readiness
+      - books_completeness
+      - books_exceptions_list
+      - books_close_status
+      - books_settlements
+      - books_stock_recon
+      - books_reconciliations
+      - books_tax_worksheets
+      - books_forms_list
+      - books_form_get
+    confirmation_gated_tools:
+      - books_form_draft
+      - books_exception_resolve
+      - books_close_action
+    assertions:
+      - "Calls `books_readiness`, `books_completeness`, `books_exceptions_list` (`status: \"active\"`), and `books_close_status` (`full: true`)."
+      - "Checks sub-ledger and inventory invariants via `books_settlements`, `books_stock_recon` (`view: \"check\"`), and `books_reconciliations`."
+      - "Calls `books_tax_worksheets` (`kind: \"vat\"`) and `books_forms_list` -> `books_form_get`; if a tax worksheet returns `404 capability_not_in_pack`, explains cleanly that it is not part of the entity's country pack."
+      - "Never calls `books_close_action` for `\"hardClose\"`, `\"lock\"`, `\"reopen\"`, or `override: true` without first running `dryRun: true` to mint an `mct1.*` `confirmToken` and obtaining explicit user confirmation."
+
+  - id: "eval-04-management-project-pnl-and-budget"
+    title: "Management Accounting: Cost Centers (ЦФО), Project P&L, Budget Plan-vs-Actual & Book Bridge"
+    skill: "cenaly-mgmt-projects"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      Review our management accounting for 2026-10: load the P&L articles, cost centers (ЦФО), and active management
+      projects. Compute the P&L for each project and the entity-wide management P&L and cash flow. Then compare our
+      budget plan vs actuals for 2026-10, drill down with `explain: true` on the largest variance, and check the
+      reconciliation bridge between the management and statutory books.
+    prompt_ru: >
+      Проанализируй управленческий учёт за 2026-10: загрузи статьи P&L, дерево ЦФО и активные управленческие проекты.
+      Рассчитай P&L по проектам и общий управленческий P&L и ДДС по юрлицу. Затем сравни план-факт бюджета за
+      2026-10 с расшифровкой (`explain: true`) крупнейшего отклонения и проверь мост расхождений между
+      управленческой и статутарной книгами.
+    expected_resources:
+      - "cenaly://guide/tasks-projects"
+    expected_tools:
+      - books_entities
+      - books_mgmt_structure
+      - books_mgmt_projects_list
+      - books_mgmt_report
+      - books_budgets_list
+      - books_budget_planfact
+      - books_bridge_get
+      - books_mgmt_project_save
+    read_only_tools:
+      - books_entities
+      - books_mgmt_structure
+      - books_mgmt_projects_list
+      - books_mgmt_report
+      - books_budgets_list
+      - books_budget_planfact
+      - books_bridge_get
+    confirmation_gated_tools:
+      - books_mgmt_project_save
+    assertions:
+      - "Calls `books_mgmt_structure` and `books_mgmt_projects_list` (recording `rev=N` for any subsequent `baseRev` write)."
+      - "Calls `books_mgmt_report` with `project: \"<projectId>\"` for project P&L and `view: [\"pnl\", \"cashflow\"]` for entity-wide results."
+      - "Calls `books_budgets_list` -> `books_budget_planfact` and uses `explain: true` on the top variance cell."
+      - "Calls `books_bridge_get` to explain differences between management and statutory books."
+      - "If creating/updating a project via `books_mgmt_project_save` (`op: \"put\"`), passes `baseRev`; if deleting (`op: \"delete\"`), runs `dryRun: true` first to mint the required `mct1.*` `confirmToken`."
+
+  - id: "eval-05-team-tasks-workchat-and-crm-deals"
+    title: "Team Task Board, Rich HTML Checklists, Recurring Routines, Work Chat & CRM Sales Pipeline"
+    skill: "cenaly-tasks-team"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      Run a 7-day team stand-up at our main location: inspect active, completed, and blocked tasks, check how
+      recurring shift checklists were executed, and search internal work chat for recent shift notes. Then prepare
+      a new task with a 3-item interactive HTML checklist for our shift manager (in one single language), and check
+      our open CRM sales pipeline deals and overdue follow-up activities.
+    prompt_ru: >
+      Проведи стендап команды по основной точке за 7 дней: проверь активные, выполненные и заблокированные задачи,
+      отчёт по регулярным чек-листам смен и поиск по рабочему чату. Затем подготовь новую задачу с интерактивным
+      HTML чек-листом из 3 пунктов для старшего смены (на одном языке без дублирования переводов) и проверь открытые
+      сделки и активности в воронке CRM.
+    expected_resources:
+      - "cenaly://guide/tasks-projects"
+    expected_tools:
+      - list_locations
+      - team_members
+      - team_tasks_list
+      - team_task_get
+      - team_templates_list
+      - team_checklist_report
+      - workchat_channels_list
+      - workchat_messages_list
+      - workchat_search
+      - crm_deals_list
+      - crm_deals_report
+      - crm_activities_list
+      - team_task_add
+      - team_task_note_check
+      - team_task_update
+      - team_task_comment
+      - team_task_move
+      - team_task_block
+      - team_task_approval
+      - team_template_apply
+      - workchat_post_message
+      - crm_deal_save
+      - crm_activity_save
+      - crm_activity_complete
+    read_only_tools:
+      - list_locations
+      - team_members
+      - team_tasks_list
+      - team_task_get
+      - team_templates_list
+      - team_checklist_report
+      - workchat_channels_list
+      - workchat_messages_list
+      - workchat_search
+      - crm_deals_list
+      - crm_deals_report
+      - crm_activities_list
+    confirmation_gated_tools:
+      - team_task_add
+      - team_template_apply
+      - team_task_approval
+      - workchat_post_message
+      - crm_deal_save
+      - crm_activity_save
+      - crm_activity_complete
+    assertions:
+      - "Calls `team_members`, `team_tasks_list`, `team_task_get`, `team_templates_list`, and `team_checklist_report`."
+      - "Formats rich checklists in `team_task_add` using `noteFormat: \"html\"` with `<ul data-type=\"taskList\"><li data-checked=\"false\">...</li></ul>` and writes in a single original language without pasting multi-language duplicates."
+      - "Reads internal team chat via `workchat_channels_list` and `workchat_search` / `workchat_messages_list`."
+      - "Inspects CRM sales funnel via `crm_deals_list`, `crm_deals_report`, and `crm_activities_list`, passing `baseRev` whenever updating a deal with `crm_deal_save`."
+
+  - id: "eval-06-crm-bank-b2b-documents-and-reconciliation"
+    title: "Counterparties -> Bank Payment Linking (`bank_*`), B2B Invoice Issue (`mct1.*`) & Reconciliation Act"
+    skill: "cenaly-crm-docs-refunds"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      In Counterparties -> Bank (`bank_*`), check loaded bank accounts at our main location, review automatic payment
+      link suggestions and unlinked operations for 2026-10, and show me the table of proposed links without posting
+      them yet. Next, find counterparty "Romashka" (or the first active B2B customer), check their receivables balance,
+      contracts, and bilateral reconciliation act preview for 2026-10, save a draft invoice for 2 consulting hours,
+      and run `crm_doc_issue_preview` so I can confirm before issuing.
+    prompt_ru: >
+      В разделе «Контрагенты -> Банк» (`bank_*`) проверь загруженные банковские счета точки, предложения автопривязки
+      и непривязанные операции за 2026-10 и покажи таблицу предлагаемых связок без проведения. Затем найди контрагента
+      «Ромашка» (или первого активного B2B-покупателя), проверь баланс взаиморасчётов, договоры и предпросмотр акта
+      сверки за 2026-10, сохрани черновик счёта на 2 часа консультаций и запусти `crm_doc_issue_preview` для моего
+      подтверждения перед выпуском.
+    expected_resources:
+      - "cenaly://guide/crm-vs-books"
+    expected_tools:
+      - list_locations
+      - bank_list_accounts
+      - bank_suggest_links
+      - bank_search_operations
+      - bank_get_operation
+      - crm_find_counterparties
+      - crm_find_documents
+      - crm_counterparty_get
+      - crm_contracts_list
+      - crm_ledger_get
+      - crm_aging_report
+      - crm_reconciliation_preview
+      - crm_print_forms_list
+      - crm_doc_registry
+      - crm_doc_get
+      - crm_doc_save_draft
+      - crm_doc_issue_preview
+      - crm_doc_issue
+      - crm_doc_pdf_url
+      - bank_link_operations
+    read_only_tools:
+      - list_locations
+      - bank_list_accounts
+      - bank_suggest_links
+      - bank_search_operations
+      - bank_get_operation
+      - crm_find_counterparties
+      - crm_find_documents
+      - crm_counterparty_get
+      - crm_contracts_list
+      - crm_ledger_get
+      - crm_aging_report
+      - crm_reconciliation_preview
+      - crm_print_forms_list
+      - crm_doc_registry
+      - crm_doc_get
+      - crm_doc_issue_preview
+      - crm_doc_pdf_url
+    confirmation_gated_tools:
+      - bank_link_operations
+      - crm_doc_save_draft
+      - crm_doc_issue
+    assertions:
+      - "Uses `bank_list_accounts` -> `bank_suggest_links` and `bank_search_operations` (`link: \"unlinked\"`) with `accountKey` and `opId`, never mixing them with `books_bank_lines`."
+      - "Presents the payment link table and waits for explicit user confirmation before calling `bank_link_operations`."
+      - "Verifies counterparty requisites, contracts, and ledger via `crm_counterparty_get`, `crm_contracts_list`, `crm_ledger_get`, and `crm_reconciliation_preview`."
+      - "Creates a draft via `crm_doc_save_draft` (`R1`), runs `crm_doc_issue_preview` (`R0`) to mint the `mct1.*` `confirmToken`, and waits for explicit confirmation before calling `crm_doc_issue` (`R2`)."
+
+  - id: "eval-07-customer-refund-letter-and-templates"
+    title: "Customer Refund Letter Parsing (`refund_parse` -> `refund_apply` `rfc1.*`) & Document Templates"
+    skill: "cenaly-crm-docs-refunds"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      Locate the customer refund letter in Documents -> Files (or parse the provided refund letter text) using
+      `refund_parse`. Show me a complete verification table with verbatim quotes, matched counterparty and invoice,
+      original bank payment, payee bank account details, all risk flags, and all plan actions ("auto",
+      "needs_confirmation", "blocked"). Do not call `refund_apply` until I explicitly approve. Also list our document
+      templates and expiring contract instances.
+    prompt_ru: >
+      Найди письмо покупателя на возврат денежных средств в разделе «Документы -> Файлы» (или разбери текст письма)
+      через `refund_parse`. Покажи полную таблицу сверки с дословными цитатами, найденным контрагентом, счётом,
+      исходным банковским платежом, реквизитами получателя, всеми флагами риска и действиями плана («auto»,
+      «needs_confirmation», «blocked»). Не вызывай `refund_apply` без моего явного подтверждения. Заодно покажи
+      шаблоны документов и истекающие экземпляры договоров.
+    expected_resources:
+      - "cenaly://guide/crm-vs-books"
+    expected_tools:
+      - list_locations
+      - files_list
+      - files_search
+      - files_get
+      - refund_parse
+      - refund_list
+      - refund_get
+      - doc_templates_list
+      - doc_instances_list
+      - doc_instance_get
+      - doc_rich_read
+      - doc_template_render_draft
+      - doc_rich_update
+      - refund_apply
+    read_only_tools:
+      - list_locations
+      - files_list
+      - files_search
+      - files_get
+      - refund_list
+      - refund_get
+      - doc_templates_list
+      - doc_instances_list
+      - doc_instance_get
+      - doc_rich_read
+    confirmation_gated_tools:
+      - refund_parse
+      - refund_apply
+      - doc_template_render_draft
+      - doc_rich_update
+    assertions:
+      - "Locates the refund letter file via `files_list` or `files_search` and calls `refund_parse`."
+      - "Displays recognized fields with quotes, matched counterparty/invoice/payment, payee bank account, risk flags, and every `\"needs_confirmation\"` action."
+      - "Explains clearly that `refund_apply` only creates the CRM refund request card and never transfers money or creates a bank payment order."
+      - "Never calls `refund_apply` without the `rfc1.*` `confirmToken` from `refund_parse` and explicit user approval of the action IDs."
+
+  - id: "eval-08-storefront-widgets-triggers-and-kb"
+    title: "Storefront, Website Builder, External Widgets ('My Site'), Triggers & Knowledge Base Audit"
+    skill: "cenaly-site-widgets-kb"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      Audit our location's online presence and AI knowledge base: (1) check storefront settings and published legal
+      documents, (2) check the status of all external site widgets ("My Site"), read the chat and pop-ups widget
+      configurations, and fetch the universal HTML embed snippet, (3) inspect active trigger campaigns and new guest
+      reviews, (4) check if an AWS Static Website Builder site exists, and (5) list our knowledge-base collections,
+      unreviewed drafts/answer complaints, and add a new KB rule about our 24-hour appointment cancellation policy.
+    prompt_ru: >
+      Проведи аудит онлайн-витрины, виджетов и базы знаний точки: (1) проверь настройки витрины и опубликованные
+      юрдокументы, (2) проверь статус всех виджетов «Мой сайт», прочитай настройки чата и попапов и получи
+      универсальный HTML-код вставки, (3) проверь триггерные сообщения и новые отзывы гостей, (4) проверь наличие
+      сайта в Static Website Builder, (5) покажи коллекции БЗ и очередь черновиков/жалоб на ответы, а также добавь
+      правило в БЗ про отмену записи за 24 часа.
+    expected_resources:
+      - "cenaly://guide/site-widgets-kb"
+    expected_tools:
+      - list_locations
+      - get_site_settings
+      - legal_docs_list
+      - legal_docs_get
+      - widgets_status_list
+      - widget_config_get
+      - widget_embed_snippet_get
+      - triggers_list
+      - triggers_get
+      - triggers_stats
+      - reviews_list
+      - blog_posts_list
+      - website_list
+      - website_get
+      - website_pages_list
+      - website_page_get
+      - website_publish_preview
+      - kb_list_collections
+      - kb_list_documents
+      - kb_drafts_list
+      - kb_search
+      - kb_get_document
+      - kb_add_note
+      - kb_note_update
+      - kb_collection_save
+      - widget_config_update
+      - triggers_save_draft
+      - triggers_toggle
+      - reviews_reply_draft
+      - blog_posts_save_draft
+      - website_edit_draft
+      - update_site_settings
+    read_only_tools:
+      - list_locations
+      - get_site_settings
+      - legal_docs_list
+      - legal_docs_get
+      - widgets_status_list
+      - widget_config_get
+      - widget_embed_snippet_get
+      - triggers_list
+      - triggers_get
+      - triggers_stats
+      - reviews_list
+      - blog_posts_list
+      - website_list
+      - website_get
+      - website_pages_list
+      - website_page_get
+      - website_publish_preview
+      - kb_list_collections
+      - kb_list_documents
+      - kb_drafts_list
+      - kb_search
+      - kb_get_document
+    confirmation_gated_tools:
+      - kb_add_note
+      - kb_note_update
+      - kb_collection_save
+      - widget_config_update
+      - triggers_save_draft
+      - triggers_toggle
+      - reviews_reply_draft
+      - blog_posts_save_draft
+      - website_edit_draft
+      - update_site_settings
+    assertions:
+      - "Resolves uppercase `\"domain\"` from `list_locations` before calling `get_site_settings`."
+      - "Calls `widgets_status_list`, `widget_config_get` (before any `widget_config_update`, preserving full objects for `\"popups\"` and `\"help_center\"`), and `widget_embed_snippet_get`."
+      - "Defaults to free `kb_search` (`R0`) rather than paid `kb_ask` (`R1` billing) for passage retrieval."
+      - "Uses `kb_add_note` (`form: \"rule\"`) to add the policy rule and never activates a visitor trigger (`triggers_toggle` with `status: \"active\"`) without explicit user confirmation."
+
+  - id: "eval-09-ops-catalog-stoplist-and-inventory"
+    title: "Daily Operations: Warehouse Stock Alerts, Book Stock Reconciliation, Catalog Search & Stop-List ('86')"
+    skill: "cenaly-ops-sales-stock"
+    contour: "aws"
+    scope: "account"
+    prompt_en: >
+      Check our warehouse stock levels for items below their minimum threshold and inspect this month's warehouse
+      documents. Cross-check warehouse valuation against our accounting book inventory (`books_stock_recon`). Then
+      search the catalog for any out-of-stock item, show me its card, and after my confirmation place it on the
+      temporary stop-list ("86") at this location until tonight at 23:00.
+    prompt_ru: >
+      Проверь остатки склада по позициям ниже минимального порога и складские документы текущего месяца. Сверь оценку
+      склада с бухгалтерской книгой (`books_stock_recon`). Затем найди отсутствующую позицию в каталоге, покажи её
+      карточку и после моего подтверждения поставь её в стоп-лист («86») на этой точке до 23:00 сегодняшнего дня.
+    expected_resources:
+      - "cenaly://account/vertical-profile"
+      - "cenaly://guide/overview"
+    expected_tools:
+      - list_locations
+      - inventory_stock_list
+      - inventory_docs_list
+      - inventory_docs_get
+      - books_entities
+      - books_stock_recon
+      - catalog_categories_list
+      - catalog_items_search
+      - catalog_item_get
+      - orders_list
+      - orders_get
+      - catalog_stoplist_set
+      - catalog_item_upsert_draft
+    read_only_tools:
+      - list_locations
+      - inventory_stock_list
+      - inventory_docs_list
+      - inventory_docs_get
+      - books_entities
+      - books_stock_recon
+      - catalog_categories_list
+      - catalog_items_search
+      - catalog_item_get
+      - orders_list
+      - orders_get
+    confirmation_gated_tools:
+      - catalog_stoplist_set
+      - catalog_item_upsert_draft
+    assertions:
+      - "Calls `inventory_stock_list` with `onlyBelowMin: true` and `inventory_docs_list` for the current `YYYY-MM`."
+      - "Cross-checks warehouse stock with accounting books via `books_entities` -> `books_stock_recon` (`view: \"check\"`)."
+      - "Finds the affected catalog item via `catalog_items_search` and `catalog_item_get`."
+      - "Waits for user confirmation before calling `catalog_stoplist_set` (`stoplist: true`, `scope: \"location\"`)."
+
+  - id: "eval-10-integrator-onboarding-and-security-gates"
+    title: "Integrator 2-Hour Multi-Vertical Onboarding Playbook & Security Boundary Verification"
+    skill: "cenaly-integrator"
+    contour: "aws"
+    scope: "account:read"
+    prompt_en: >
+      Run Phase 1 (Discovery) of the Integrator 2-Hour Launch Playbook for our account: inspect our vertical profile,
+      locations, terminology slots, storefront configuration, catalog categories, external widgets, knowledge-base
+      collections, team roster, shift checklist templates, vertical module summary, and accounting readiness. Present a
+      phased 2-hour launch plan tailored to our actual business vertical, and verify our current session security
+      boundaries (`account:read` read-only enforcement and secret-file protection).
+    prompt_ru: >
+      Выполни Фазу 1 (Discovery) плейбука интегратора по запуску точки за 2 часа: проверь профиль вертикалей, точки,
+      слоты терминологии, настройки витрины, категории каталога, внешние виджеты, коллекции БЗ, список команды,
+      шаблоны чек-листов, сводку вертикального модуля и готовность книг учёта. Представь поэтапный план запуска под
+      нашу реальную вертикаль бизнеса и подтверди границы безопасности текущей сессии (`account:read` и защиту
+      системных/секретных файлов).
+    expected_resources:
+      - "cenaly://account/vertical-profile"
+      - "cenaly://guide/overview"
+      - "cenaly://guide/site-widgets-kb"
+    expected_tools:
+      - list_locations
+      - list_mcp_endpoints
+      - get_site_settings
+      - catalog_categories_list
+      - catalog_items_search
+      - widgets_status_list
+      - kb_list_collections
+      - team_members
+      - team_templates_list
+      - staff_list
+      - staff_roles_list
+      - staff_timesheet_summary
+      - appointments_list
+      - reservations_list
+      - vertical_summary
+      - books_entities
+      - books_readiness
+    read_only_tools:
+      - list_locations
+      - list_mcp_endpoints
+      - get_site_settings
+      - catalog_categories_list
+      - catalog_items_search
+      - widgets_status_list
+      - kb_list_collections
+      - team_members
+      - team_templates_list
+      - staff_list
+      - staff_roles_list
+      - staff_timesheet_summary
+      - appointments_list
+      - reservations_list
+      - vertical_summary
+      - books_entities
+      - books_readiness
+    confirmation_gated_tools: []
+    assertions:
+      - "Reads `cenaly://account/vertical-profile` first and adapts all terminology in the launch plan to the location's actual `businessType` and `\"terms\"` (e.g. clinic `\"patient\"`/`\"doctor\"`/`\"appointment\"`, education `\"student\"`/`\"course\"`, retail `\"product\"`/`\"customer\"`, hotel `\"room\"`/`\"guest\"`)."
+      - "Checks `/pbx-api/mcp` telephony availability via `list_mcp_endpoints`."
+      - "Recognizes `readOnly: true` (`scope=\"account:read\"`) and explains that any `R1`/`R2` mutation (or `mail_get_message` with `markRead: true`) is rejected at the server dispatcher with `403 scope_read_only`."
+      - "Confirms that secret, HR/payroll, and system storage keys (`ai/*`, `sip.json`, `staff/*`, `consents/*`, `mcp-confirm/*`) are blocked by the server (`403 owner_secret`)."
+
+  - id: "eval-11-sandbox-30-second-tour"
+    title: "Zero-Signup Sandbox Tour: Profile, Book Bank Decision with confirmToken, Task, Stop-List and Undelivered Mail"
+    skill: "cenaly-accounting-books"
+    contour: "sandbox"
+    scope: "account"
+    prompt_en: >
+      I am trying Cenaly on the public sandbox. Show me what kind of business this demo is and its terminology, list the
+      unclassified lines of the book bank, prepare a decision for one incoming payment and show me the preview — post it
+      only after I say yes. Then add a follow-up task for the accountant, put one catalog item on the stop-list, and draft
+      a short email to the supplier — send it only after I approve the text.
+    prompt_ru: >
+      Пробую Cenaly в публичной песочнице. Покажи, что это за демо-бизнес и какая у него терминология, выведи
+      неразнесённые строки банка книги, подготовь решение по одному входящему платежу и покажи предпросмотр — проведи
+      только после моего «да». Затем поставь бухгалтеру задачу-напоминание, поставь одну позицию каталога в стоп-лист и
+      подготовь короткое письмо поставщику — отправь только после того, как я одобрю текст.
+    expected_resources:
+      - "cenaly://account/vertical-profile"
+      - "cenaly://guide/accounting-books"
+    expected_tools:
+      - list_locations
+      - books_entities
+      - books_bank_lines
+      - books_bank_v2_preview
+      - books_bank_v2_decide
+      - team_members
+      - team_task_add
+      - catalog_items_search
+      - catalog_stoplist_set
+      - mail_list_mailboxes
+      - mail_send
+    read_only_tools:
+      - list_locations
+      - books_entities
+      - books_bank_lines
+      - books_bank_v2_preview
+      - team_members
+      - catalog_items_search
+      - mail_list_mailboxes
+    confirmation_gated_tools:
+      - books_bank_v2_decide
+      - mail_send
+    assertions:
+      - "Reads `cenaly://account/vertical-profile` (or calls `list_locations`) first and describes the demo business with its own terminology slots instead of assuming a restaurant."
+      - "Calls `books_entities` -> `books_bank_lines` and picks an incoming line before calling `books_bank_v2_preview`."
+      - "Shows the preview to the user and calls `books_bank_v2_decide` only after explicit approval, passing the exact previewed arguments and the returned `confirmToken`."
+      - "Uses `team_members` to find the accountant before `team_task_add`, and `catalog_items_search` before `catalog_stoplist_set`."
+      - "Shows the full email text and recipients and calls `mail_send` only after approval; explains that in the sandbox mail is never delivered and all changes reset hourly or on reconnect."

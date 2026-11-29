@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "cenaly": {
+      "url": "https://api.cenaly.com/llm/mcp/account"
+    },
+    "cenaly-sandbox": {
+      "url": "https://api.cenaly.com/llm/mcp/sandbox"
+    }
+  }
+}

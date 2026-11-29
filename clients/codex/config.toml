@@ -1,0 +1,13 @@
+# Cenaly for OpenAI Codex CLI — merge into ~/.codex/config.toml.
+# The same with commands:  codex mcp add cenaly --url https://api.cenaly.com/llm/mcp/account
+# Sign in (OAuth 2.1, opens the browser):  codex mcp login cenaly
+# Russian contour: use https://api.cenaly.ru/llm/mcp/account instead.
+
+[mcp_servers.cenaly]
+url = "https://api.cenaly.com/llm/mcp/account"
+startup_timeout_sec = 30
+tool_timeout_sec = 120
+
+# Zero-signup sandbox with demo data (no sign-in needed).
+[mcp_servers.cenaly_sandbox]
+url = "https://api.cenaly.com/llm/mcp/sandbox"

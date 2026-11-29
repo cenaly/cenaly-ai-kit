@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "cenaly": {
+      "type": "http",
+      "url": "https://api.cenaly.com/llm/mcp/account"
+    },
+    "cenaly-sandbox": {
+      "type": "http",
+      "url": "https://api.cenaly.com/llm/mcp/sandbox"
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "cenaly",
+  "version": "1.0.0",
+  "description": "Work with your Cenaly business account from Claude Code: 7 skills (accounting books, management projects, team tasks, CRM documents & refunds, site & knowledge base, daily operations, integrator playbook) and the Cenaly account MCP server over OAuth 2.1.",
+  "author": {
+    "name": "Cenaly",
+    "url": "https://cenaly.com"
+  },
+  "homepage": "https://github.com/cenaly/cenaly-ai-kit",
+  "repository": "https://github.com/cenaly/cenaly-ai-kit",
+  "license": "MIT",
+  "keywords": ["cenaly", "mcp", "accounting", "bookkeeping", "crm", "small-business", "pos", "tasks", "skills"]
+}

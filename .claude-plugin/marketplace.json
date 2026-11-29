@@ -1,0 +1,20 @@
+{
+  "name": "cenaly-ai-kit",
+  "owner": {
+    "name": "Cenaly",
+    "url": "https://cenaly.com"
+  },
+  "metadata": {
+    "description": "Official Cenaly plugin for Claude Code: skills and the account MCP server."
+  },
+  "plugins": [
+    {
+      "name": "cenaly",
+      "source": "./",
+      "version": "1.0.0",
+      "description": "Skills for Cenaly accounting, projects, tasks, CRM documents, site, knowledge base and daily operations, plus the Cenaly account MCP server (OAuth 2.1).",
+      "category": "productivity",
+      "homepage": "https://github.com/cenaly/cenaly-ai-kit"
+    }
+  ]
+}

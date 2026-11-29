@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "cenaly": {
+      "type": "http",
+      "url": "https://api.cenaly.com/llm/mcp/account"
+    }
+  }
+}
